@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050508">
+<title>A Rose for Divine</title>
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%;margin:0;background:#050508;overflow:hidden;-webkit-tap-highlight-color:transparent}
+body{color:#fbeaf0;font-family:Georgia,"Palatino Linotype",Palatino,serif;touch-action:none;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+.card{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom,0px));transform:translate(-50%,16px);width:min(500px,calc(100% - 28px));padding:18px 22px 20px;border-radius:22px;text-align:center;background:linear-gradient(145deg,rgba(255,255,255,.09),rgba(255,255,255,.03));border:1px solid rgba(255,120,160,.38);box-shadow:0 0 30px rgba(255,50,100,.25),inset 0 0 24px rgba(255,255,255,.04);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);opacity:0;transition:opacity 1.8s ease,transform 1.8s ease}
+.card.show{opacity:1;transform:translate(-50%,0)}
+.card p{margin:0;font-size:clamp(14.5px,4vw,18px);line-height:1.7;font-style:italic;letter-spacing:.01em;text-shadow:0 0 14px rgba(255,120,160,.4)}
+.replay{position:fixed;top:max(14px,env(safe-area-inset-top,0px));right:14px;min-height:42px;padding:0 18px;font:inherit;font-size:14px;color:#fbeaf0;background:rgba(255,255,255,.06);border:1px solid rgba(255,120,160,.4);border-radius:999px;cursor:pointer;opacity:.78;transition:opacity .25s,box-shadow .25s;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.replay:hover,.replay:focus-visible,.replay:active{opacity:1;box-shadow:0 0 16px rgba(255,59,107,.55);outline:none}
+@media (prefers-reduced-motion:reduce){.card{transition:opacity .5s}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="A glowing particle rose blooming"></canvas>
+<button class="replay" id="replay" type="button">Replay Bloom</button>
+<div class="card" id="card" role="note"><p>Since I can’t bring you a real flower right now, here’s a little virtual one to brighten your day. I hope you feel better soon, Divine. Take good care of yourself. ❤️🌹</p></div>
+<script>
+(function(){
+"use strict";
+const DURATION=4500, TAU=Math.PI*2, R=Math.random;
+const cv=document.getElementById('c'), ctx=cv.getContext('2d'), card=document.getElementById('card');
+const isMob=Math.min(innerWidth,innerHeight)<700;
+const clamp=(x,a,b)=>x<a?a:x>b?b:x, ease=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
+let W,H,sc,ay;
+function resize(){
+  const d=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;
+  cv.width=W*d;cv.height=H*d;ctx.setTransform(d,0,0,d,0,0);
+  const cardH=card.offsetHeight||160, avail=H-cardH-40;
+  sc=Math.max(30,Math.min(W/4.3,avail/5.1));
+  ay=Math.max(40,H-cardH-40-3.1*sc);   // screen y of flower base
+  ay=Math.min(ay,H*.55);
+}
+addEventListener('resize',resize);resize();
+
+/* ---------- glow sprites ---------- */
+function mk(r,g,b){
+  const c=document.createElement('canvas');c.width=c.height=48;const x=c.getContext('2d');
+  const gr=x.createRadialGradient(24,24,0,24,24,24);
+  gr.addColorStop(0,'rgba('+Math.min(255,r+35)+','+Math.min(255,g+35)+','+Math.min(255,b+35)+',1)');
+  gr.addColorStop(.3,'rgba('+r+','+g+','+b+',.9)');
+  gr.addColorStop(.7,'rgba('+r+','+g+','+b+',.1)');
+  gr.addColorStop(1,'rgba('+r+','+g+','+b+',0)');
+  x.fillStyle=gr;x.fillRect(0,0,48,48);return c;
+}
+function ramp(stops,n){
+  const out=[];
+  for(let i=0;i<n;i++){
+    const p=i/(n-1)*(stops.length-1),k=Math.min(stops.length-2,Math.floor(p)),f=p-k,a=stops[k],b=stops[k+1];
+    out.push(mk(Math.round(a[0]+(b[0]-a[0])*f),Math.round(a[1]+(b[1]-a[1])*f),Math.round(a[2]+(b[2]-a[2])*f)));
+  }
+  return out;
+}
+const ROSE=ramp([[95,0,28],[160,6,44],[214,18,58],[242,44,90],[255,100,142],[255,170,200]],12);
+const GREEN=ramp([[8,70,42],[16,115,64],[28,160,92],[50,200,120],[130,240,165],[200,255,215]],8);
+const GOLD=[mk(255,205,80),mk(190,255,120),mk(255,240,170)];
+const SPARK=mk(255,190,215);
+
+/* ---------- rose petals (layered, phyllotaxis-offset) ---------- */
+const CNT=[3,5,5,7,8,9], LEN=[.62,.88,1.08,1.28,1.46,1.62], R0=[.04,.09,.15,.22,.30,.38],
+      THO=[.10,.34,.60,.86,1.10,1.30], THC=[.05,.07,.10,.13,.16,.20];
+const per=isMob?170:230, GA=137.508*Math.PI/180;
+const P=[];
+for(let l=0;l<6;l++){
+  for(let k=0;k<CNT[l];k++){
+    const A=k/CNT[l]*TAU+l*GA, half=TAU/CNT[l]*.64;
+    for(let j=0;j<per;j++){
+      let u,v,edge=0;const q=R();
+      if(q<.2){u=R()*.97;v=R()<.5?-1:1;edge=1}
+      else if(q<.3){u=.97;v=R()*2-1;edge=1}
+      else{u=Math.sqrt(R())*.97;v=R()*2-1}
+      const prof=Math.pow(Math.sin(Math.PI*Math.min(u,.985)),.42);
+      const ci=clamp(.8+u*3.4+l*.3+(R()-.5)*1.6+edge*1.2,0,11);
+      P.push({l,A,ang:v*half*prof,u,L:LEN[l],r0:R0[l],tho:THO[l],thc:THC[l],yb:-l*.05,ci:ci|0,
+              ph:R()*TAU,sz:.8+R()*.9+edge*.3,edge,rip:Math.sin(v*5+u*3+l)*.03*u*u});
+    }
+  }
+}
+/* receptacle / sepals */
+const B=[];
+for(let i=0;i<170;i++){const a=R()*TAU,t=R(),r=.22*Math.sin(Math.PI*(.15+t*.7));B.push({x:Math.cos(a)*r,y:-.04-t*.34,z:Math.sin(a)*r,ph:R()*TAU,sz:.9+R()*.7,gi:2+(R()*2|0)})}
+
+/* ---------- stem, thorns, leaves, light ring ---------- */
+function stemPt(t){return{x:Math.sin(t*2.6)*.3*t,y:-.1-t*3,z:Math.sin(t*3)*.1*t}}
+const S=[];
+for(let i=0;i<620;i++){const t=R(),p=stemPt(t),a=R()*TAU,r=.04;S.push({x:p.x+Math.cos(a)*r,y:p.y,z:p.z+Math.sin(a)*r,ph:R()*TAU,sz:.8+R()*.7,t,gi:1+(R()*3|0)})}
+[[.3,1],[.5,-1],[.7,1],[.85,-1]].forEach(([t,s])=>{const p=stemPt(t);for(let i=0;i<7;i++){const f=i/6;S.push({x:p.x+s*f*.09,y:p.y-f*.05,z:p.z+f*.04,ph:0,sz:1.1-f*.5,t,gi:5})}});
+const L=[];
+function leaf(side,t0,len,zs){
+  const b=stemPt(t0);
+  for(let i=0;i<(isMob?380:520);i++){
+    const u=Math.pow(R(),.85),v=R()*2-1;
+    const w=Math.pow(Math.sin(Math.PI*Math.pow(u,.8)),.8)*.34*(1+.07*Math.sin(u*38));
+    const vein=Math.abs(v)<.07||R()<.015;
+    L.push({x:b.x+side*(u*len),y:b.y+u*.42-u*u*.75+Math.abs(v)*w*.3,z:b.z+v*w+zs*u,
+      ph:R()*TAU,sz:.7+R()*.8,gi:vein?5:clamp(Math.floor(1+u*2.4+R()*1.3),0,4)});
+  }
+}
+leaf(1,.40,1.45,.25);leaf(-1,.62,1.3,-.2);
+const G=[];for(let i=0;i<(isMob?200:300);i++)G.push({a:R()*TAU,r:.5+R()*1.5,s:.4+R()*.7,o:R(),ci:R()*3|0});
+const A=[];for(let i=0;i<(isMob?110:170);i++)A.push({x:R(),y:R(),s:.2+R()*.8,ph:R()*TAU,sz:.5+R()*1.3});
+
+/* ---------- interaction ---------- */
+let yaw=0,pitch=.45,vy=0,drag=false,lx=0,ly=0,hx=0,hy=0,tx=0,ty=0;
+addEventListener('pointerdown',e=>{if(e.target.closest('button'))return;drag=true;lx=e.clientX;ly=e.clientY;vy=0});
+addEventListener('pointermove',e=>{
+  if(drag){const dx=e.clientX-lx,dy=e.clientY-ly;lx=e.clientX;ly=e.clientY;vy=dx*.009;yaw+=vy;pitch=clamp(pitch+dy*.004,.08,1.05)}
+  else if(e.pointerType==='mouse'){tx=(e.clientX/W-.5)*.7;ty=(e.clientY/H-.5)*.35}
+});
+const up=()=>{drag=false};addEventListener('pointerup',up);addEventListener('pointercancel',up);
+addEventListener('deviceorientation',e=>{if(e.gamma==null||drag)return;tx=clamp(e.gamma/45,-1,1)*.45;ty=clamp((e.beta-50)/60,-1,1)*.25});
+
+/* ---------- bloom control ---------- */
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let start=performance.now(),shown=false;
+document.getElementById('replay').addEventListener('click',()=>{start=performance.now();shown=false;card.classList.remove('show')});
+
+/* ---------- render ---------- */
+function frame(now){
+  const el=now-start, t=reduce?1:Math.min(1,el/DURATION);
+  if(t>=1&&!shown){shown=true;card.classList.add('show')}
+  if(!drag){vy*=.94;yaw+=vy+.0032}
+  hx+=(tx-hx)*.05;hy+=(ty-hy)*.05;
+  const rotY=yaw+hx,rotX=clamp(pitch+hy,.05,1.1),cy=Math.cos(rotY),sy=Math.sin(rotY),cx=Math.cos(rotX),sx=Math.sin(rotX);
+  const k=sc*.055;
+  function pr(x,y,z){
+    const X=x*cy-z*sy,Z=x*sy+z*cy,Y2=y*cx+Z*sx,Z2=Z*cx-y*sx,f=8/(8+Z2);
+    return [W/2+X*f*sc,ay-Y2*f*sc,f];
+  }
+  function dot(spr,p,size,a){ctx.globalAlpha=a>1?1:a;const s=size*p[2]*k;ctx.drawImage(spr,p[0]-s,p[1]-s,s*2,s*2)}
+
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;
+  ctx.fillStyle='#050508';ctx.fillRect(0,0,W,H);
+  const hp=pr(0,.6,0),gr=ctx.createRadialGradient(hp[0],hp[1],0,hp[0],hp[1],sc*3);
+  const gl=.02+.05*ease(t);gr.addColorStop(0,'rgba(255,40,95,'+gl+')');gr.addColorStop(1,'rgba(255,40,95,0)');
+  ctx.fillStyle=gr;ctx.fillRect(0,0,W,H);
+  ctx.globalCompositeOperation='lighter';
+
+  for(const a of A){a.y-=a.s*.00035;if(a.y<-.02){a.y=1.02;a.x=R()}
+    const tw=.3+.7*Math.abs(Math.sin(now*.0012*a.s+a.ph));ctx.globalAlpha=.55*tw;
+    const s=a.sz*3;ctx.drawImage(SPARK,a.x*W-s,a.y*H-s,s*2,s*2)}
+
+  const sa=ease(el/900),lg=ease(t*1.6-.5);
+  for(const s of S){dot(GREEN[s.gi],pr(s.x,s.y,s.z),s.sz,(.6+.4*Math.sin(now*.002+s.ph))*sa)}
+  for(const b of B)dot(GREEN[b.gi],pr(b.x,b.y,b.z),b.sz,.8*sa);
+  if(lg>0)for(const l of L){
+    const p=pr(l.x*lg,l.y*lg-(1-lg)*.1,l.z*lg);
+    dot(GREEN[l.gi],p,l.sz,(.55+.45*Math.sin(now*.0016+l.ph))*lg)}
+
+  const lp=[];for(let l=0;l<6;l++)lp.push(reduce?1:ease((t-(5-l)*.07)/.65));
+  for(const q of P){
+    const p0=lp[q.l],th=q.thc+(q.tho-q.thc)*p0,bd=-.35*(1-p0)+(.25+.06*q.l)*p0,u=q.u,L=q.L;
+    const rad=Math.max(.02,q.r0+L*(Math.sin(th)*u+.5*bd*Math.cos(th)*u*u)+q.rip*p0);
+    const y=q.yb+L*(Math.cos(th)*u-.5*bd*Math.sin(th)*u*u)+q.rip*.6;
+    const ang=q.A+q.ang;
+    const p=pr(Math.cos(ang)*rad,y,Math.sin(ang)*rad);
+    const pulse=.88+.12*Math.sin(now*.0023+q.ph);
+    dot(ROSE[q.ci],p,q.sz*(1.1+q.l*.08),(.6+q.edge*.2)*pulse);
+  }
+  for(const q of G){
+    q.o=(q.o+q.s*.0018)%1;
+    const a=q.a+now*.0006+q.o*6,r=q.r*Math.sin(q.o*Math.PI)*(.4+.6*ease(t*1.3));
+    dot(GOLD[q.ci],pr(Math.cos(a)*r,-3.1+q.o*3.6,Math.sin(a)*r),1.2,.8*Math.sin(q.o*Math.PI)*ease(t*1.5));
+  }
+  ctx.globalAlpha=1;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
